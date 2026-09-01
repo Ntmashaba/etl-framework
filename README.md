@@ -269,6 +269,7 @@ uninstall/                                  preflight and teardown (grate never 
 templates/                                  step procedure skeleton
 samples/                                    registration and manual-run examples
 pipelines/                                  Azure DevOps and GitHub Actions
+tools/                                      static checks
 docs/                                       design documents
 ```
 
@@ -288,6 +289,16 @@ uninstall/uninstall.sql     defaults to what-if; set @WhatIf = 0 to execute
 Both live outside `db/`, so grate never runs them. See `uninstall/README.md`.
 
 One thing to know before you need it: **clearing grate's migration history is part of the uninstall.** Drop the framework but leave that history and the next deployment skips everything in `up/`, because grate believes those scripts already ran — leaving procedures and views deployed against tables that no longer exist. `uninstall.sql` does this by default.
+
+## Static check
+
+```bash
+python3 tools/check_columns.py db
+```
+
+Catches column references that do not exist on their source object — the `Invalid column name` class of error. Worth running before every commit, because `CREATE PROCEDURE` uses **deferred name resolution**: a bad column reference inside a procedure deploys perfectly cleanly and only fails when the procedure actually runs. Views fail loudly at deployment; procedures do not.
+
+Exit code is 1 on any problem, so it can gate a pipeline.
 
 ## Portability constraints
 
