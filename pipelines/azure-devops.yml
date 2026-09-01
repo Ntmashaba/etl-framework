@@ -1,0 +1,76 @@
+# Azure DevOps deployment for the ETL framework.
+#
+# Uses a Microsoft-hosted agent, which reaches public Azure SQL endpoints.
+# For a database behind a private endpoint, or on-premises, swap `pool` for
+# a self-hosted agent pool with line of sight to the server.
+
+trigger:
+  branches:
+    include: [ main ]
+  paths:
+    include: [ db/* ]
+
+parameters:
+  - name: environment
+    type: string
+    default: dev
+
+variables:
+  - group: etl-framework-${{ parameters.environment }}   # provides SqlServerName, SqlDatabaseName
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Deploy
+    jobs:
+      - deployment: DeployFramework
+        environment: ${{ parameters.environment }}
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - task: UseDotNet@2
+                  displayName: Install .NET SDK
+                  inputs:
+                    packageType: sdk
+                    version: 8.x
+
+                - script: dotnet tool install -g grate
+                  displayName: Install grate
+
+                - task: AzureCLI@2
+                  displayName: Deploy and verify database
+                  inputs:
+                    azureSubscription: $(AzureServiceConnection)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: |
+                      set -euo pipefail
+                      export PATH="$PATH:$HOME/.dotnet/tools"
+
+                      VERSION=$(grep FrameworkVersion VERSION | cut -d= -f2)
+
+                      # Access token rather than Entra-in-connection-string:
+                      # avoids depending on how grate happens to be packaged.
+                      TOKEN=$(az account get-access-token \
+                                --resource https://database.windows.net/ \
+                                --query accessToken -o tsv)
+
+                      # --createdatabase false is REQUIRED on Azure SQL.
+                      # grate creates the database by default, connecting to
+                      # master, where the deployment identity has no login.
+                      #
+                      # --env CI runs db/afterMigration/99_run_selftest.ENV.CI.sql,
+                      # which throws on any failed assertion and fails the build.
+                      grate \
+                        --connectionstring "Server=tcp:$(SqlServerName).database.windows.net,1433;Database=$(SqlDatabaseName);Encrypt=True;" \
+                        --accesstoken "$TOKEN" \
+                        --sqlfilesdirectory ./db \
+                        --createdatabase false \
+                        --repositorypath etl-framework \
+                        --silent \
+                        --env CI \
+                        --version "$VERSION"

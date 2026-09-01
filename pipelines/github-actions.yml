@@ -1,0 +1,62 @@
+# GitHub Actions deployment for the ETL framework.
+# Place at .github/workflows/deploy.yml in the consuming repository.
+#
+# Uses workload identity federation - no stored secrets. For a database behind
+# a private endpoint, use a self-hosted runner instead of ubuntu-latest.
+
+name: Deploy ETL framework
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'db/**' ]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.x'
+
+      - name: Install grate
+        run: dotnet tool install -g grate
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy and verify database
+        env:
+          SQL_SERVER: ${{ vars.SQL_SERVER_NAME }}
+          SQL_DATABASE: ${{ vars.SQL_DATABASE_NAME }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep FrameworkVersion VERSION | cut -d= -f2)
+
+          TOKEN=$(az account get-access-token \
+                    --resource https://database.windows.net/ \
+                    --query accessToken -o tsv)
+
+          # --createdatabase false is REQUIRED on Azure SQL: grate creates the
+          # database by default via a master connection the identity lacks.
+          # --env CI runs the self-test, which fails the job on any assertion.
+          grate \
+            --connectionstring "Server=tcp:${SQL_SERVER}.database.windows.net,1433;Database=${SQL_DATABASE};Encrypt=True;" \
+            --accesstoken "$TOKEN" \
+            --sqlfilesdirectory ./db \
+            --createdatabase false \
+            --repositorypath etl-framework \
+            --silent \
+            --env CI \
+            --version "$VERSION"

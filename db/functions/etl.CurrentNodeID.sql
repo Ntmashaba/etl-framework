@@ -1,0 +1,9 @@
+CREATE OR ALTER FUNCTION etl.CurrentNodeID ()
+RETURNS UNIQUEIDENTIFIER
+WITH SCHEMABINDING
+AS
+BEGIN
+    RETURN (SELECT TRY_CONVERT(UNIQUEIDENTIFIER, s.SettingValue)
+            FROM etlcfg.Setting AS s
+            WHERE s.SettingKey = N'NodeID');
+END
